@@ -610,11 +610,11 @@ lock_piece:
     shl ax, 2
     add ax, bx
     add ax, si
+    push si
     mov si, ax
     mov al, [si]
     pop si
     pop bx
-    push bx
     cmp al, 0
     je .next_col
     
