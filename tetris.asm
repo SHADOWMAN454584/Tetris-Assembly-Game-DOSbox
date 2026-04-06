@@ -65,6 +65,16 @@ init_game:
     mov ax, 0013h
     int 10h
     
+    ; Clear screen once at startup
+    push es
+    mov ax, VGA_SEGMENT
+    mov es, ax
+    xor di, di
+    mov cx, SCREEN_WIDTH * SCREEN_HEIGHT
+    xor al, al
+    rep stosb
+    pop es
+    
     ; Set custom palette
     call set_palette
     
@@ -83,6 +93,9 @@ init_game:
     ; Get initial tick count
     call get_tick_count
     mov [last_tick], ax
+    
+    ; Initialize random seed with tick count
+    mov [rand_seed], ax
     
     ; Generate first next piece
     call random_piece
@@ -261,9 +274,6 @@ game_loop:
     call check_gravity
     
 .do_render:
-    ; Wait for vertical retrace
-    call wait_vretrace
-    
     ; Render frame
     call render_frame
     
@@ -870,12 +880,11 @@ random_piece:
     add ax, 13849
     mov [rand_seed], ax
     
-    ; Get value 0-6
-    and ax, 7
-    cmp al, 7
-    jl .ok
-    sub al, 7
-.ok:
+    ; Get value 0-6 using modulo 7
+    xor dx, dx
+    mov bx, 7
+    div bx              ; DX = remainder (0-6)
+    mov al, dl
     mov [random_result], al
     
     pop dx
@@ -906,8 +915,9 @@ check_gravity:
     mov bx, ax
     sub bx, [last_tick]
     
+    ; Handle potential wrap-around (use unsigned comparison)
     cmp bx, [drop_delay]
-    jl .no_drop
+    jb .no_drop
     
     ; Time to drop
     call get_tick_count
@@ -917,27 +927,8 @@ check_gravity:
 .no_drop:
     ret
 
-; Wait for vertical retrace
+; Wait for vertical retrace (removed - using delay instead)
 wait_vretrace:
-    push ax
-    push dx
-    
-    mov dx, 3DAh
-    
-    ; Wait for retrace to end
-.wait1:
-    in al, dx
-    test al, 8
-    jnz .wait1
-    
-    ; Wait for retrace to begin
-.wait2:
-    in al, dx
-    test al, 8
-    jz .wait2
-    
-    pop dx
-    pop ax
     ret
 
 ; =============================================================================
@@ -950,11 +941,8 @@ render_frame:
     mov ax, VGA_SEGMENT
     mov es, ax
     
-    ; Clear screen (black)
-    xor di, di
-    mov cx, SCREEN_WIDTH * SCREEN_HEIGHT
-    xor al, al
-    rep stosb
+    ; Don't clear entire screen - just draw over it
+    ; This prevents flicker
     
     ; Draw board background and grid
     call draw_board
