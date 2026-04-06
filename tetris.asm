@@ -19,9 +19,9 @@ SCREEN_HEIGHT   equ 200
 VGA_SEGMENT     equ 0A000h
 
 ; Timing
-INITIAL_DELAY   equ 18          ; Initial ticks between drops (~1 second at 18.2 Hz)
-MIN_DELAY       equ 2           ; Fastest drop speed
-SOFT_DROP_DELAY equ 2           ; Fast drop when holding down
+INITIAL_DELAY   equ 12          ; Initial ticks between drops (faster start)
+MIN_DELAY       equ 1           ; Fastest drop speed
+SOFT_DROP_DELAY equ 1           ; Fast drop when holding down
 
 ; Key codes
 KEY_LEFT        equ 4Bh
@@ -927,8 +927,20 @@ check_gravity:
 .no_drop:
     ret
 
-; Wait for vertical retrace (removed - using delay instead)
+; Wait for vertical retrace to eliminate flicker
 wait_vretrace:
+    push ax
+    push dx
+    
+    mov dx, 3DAh            ; VGA status register
+    
+.wait_retrace_start:
+    in al, dx
+    test al, 08h            ; Wait for retrace to start
+    jz .wait_retrace_start
+    
+    pop dx
+    pop ax
     ret
 
 ; =============================================================================
@@ -937,6 +949,9 @@ wait_vretrace:
 
 render_frame:
     push es
+    
+    ; Wait for vertical retrace to prevent flicker
+    call wait_vretrace
     
     mov ax, VGA_SEGMENT
     mov es, ax
@@ -1220,6 +1235,11 @@ draw_sidebar:
     mov si, str_score
     call draw_string
     
+    ; Clear score area before drawing
+    mov word [text_x], 160
+    mov word [text_y], 22
+    call clear_number_area
+    
     ; Draw score value
     mov word [text_x], 160
     mov word [text_y], 22
@@ -1232,6 +1252,11 @@ draw_sidebar:
     mov si, str_level
     call draw_string
     
+    ; Clear level area before drawing
+    mov word [text_x], 160
+    mov word [text_y], 57
+    call clear_number_area
+    
     ; Draw level value
     mov word [text_x], 160
     mov word [text_y], 57
@@ -1243,6 +1268,11 @@ draw_sidebar:
     mov word [text_y], 80
     mov si, str_lines
     call draw_string
+    
+    ; Clear lines area before drawing
+    mov word [text_x], 160
+    mov word [text_y], 92
+    call clear_number_area
     
     ; Draw lines value
     mov word [text_x], 160
@@ -1443,13 +1473,18 @@ draw_char:
     dec dx
     jl .row_loop
     
-    test al, 1
-    jz .skip_pixel
     push bx
     mov bx, dx
+    test al, 1
+    jz .clear_pixel
+    ; Draw white pixel
     mov byte [es:di + bx], COL_WHITE
+    jmp .next_pixel
+.clear_pixel:
+    ; Clear pixel (draw black background)
+    mov byte [es:di + bx], 0
+.next_pixel:
     pop bx
-.skip_pixel:
     shr al, 1
     jmp .col_loop
     
@@ -1462,6 +1497,47 @@ draw_char:
     pop ax
     ret
 
+; Clear area for number display (48 pixels wide, 8 pixels tall)
+clear_number_area:
+    push es
+    push ax
+    push bx
+    push cx
+    push dx
+    push di
+    
+    mov ax, VGA_SEGMENT
+    mov es, ax
+    
+    ; Calculate starting position
+    mov ax, [text_y]
+    mov bx, 320
+    mul bx
+    add ax, [text_x]
+    mov di, ax
+    
+    ; Clear 8 rows, 48 pixels wide for number display
+    mov dx, 8              ; 8 rows
+.row_loop:
+    mov cx, 48             ; 48 pixels wide
+    push di
+.col_loop:
+    mov byte [es:di], 0    ; Black background
+    inc di
+    loop .col_loop
+    pop di
+    add di, 320            ; Next row
+    dec dx
+    jnz .row_loop
+    
+    pop di
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    pop es
+    ret
+
 ; Draw number AX at text_x, text_y
 draw_number:
     push ax
@@ -1470,7 +1546,16 @@ draw_number:
     push dx
     push di
     
-    ; Convert to string
+    ; Clear the number buffer with spaces
+    mov di, num_buffer
+    mov cx, 6
+    mov al, ' '
+.clear_buffer:
+    mov [di], al
+    inc di
+    loop .clear_buffer
+    
+    ; Convert to string (right-aligned in 6-char buffer)
     mov di, num_buffer + 5
     mov byte [di], 0        ; Null terminator
     dec di
@@ -1487,9 +1572,9 @@ draw_number:
     cmp ax, 0
     jne .convert_loop
     
-    ; Draw the string
+    ; Fill remaining positions with spaces
     inc di
-    mov si, di
+    mov si, num_buffer
     call draw_string
     
     pop di
